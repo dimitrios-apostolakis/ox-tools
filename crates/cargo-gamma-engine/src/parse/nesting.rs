@@ -95,6 +95,7 @@ pub(super) fn beyond(text: &str, comments: &[Comment], limit: usize) -> Option<u
     let mut peak: Vec<usize> = vec![0];
     let mut ladders: Vec<usize> = vec![0];
     let mut awaiting_else: Vec<bool> = vec![false];
+    let mut postfix_groups: Vec<bool> = vec![false];
     let mut previous = Previous::Other;
     let mut at = 0;
     let mut next = 0;
@@ -231,6 +232,7 @@ pub(super) fn beyond(text: &str, comments: &[Comment], limit: usize) -> Option<u
                 set(&mut peak, depth, inherited);
                 set(&mut ladders, depth, 0);
                 set_bool(&mut awaiting_else, depth, false);
+                set_bool(&mut postfix_groups, depth, is_postfix);
                 previous = Previous::Other;
             }
 
@@ -252,6 +254,7 @@ pub(super) fn beyond(text: &str, comments: &[Comment], limit: usize) -> Option<u
                 set(&mut peak, depth, inherited);
                 set(&mut ladders, depth, 0);
                 set_bool(&mut awaiting_else, depth, false);
+                set_bool(&mut postfix_groups, depth, false);
                 previous = Previous::Other;
             }
 
@@ -259,7 +262,14 @@ pub(super) fn beyond(text: &str, comments: &[Comment], limit: usize) -> Option<u
             // than a depth counter could. Saturating keeps the count from wrapping around into a
             // depth that would reject every delimiter after it.
             b')' | b']' => {
-                let nested = peak.get(depth).copied().unwrap_or_default();
+                // Calls and indexes already spent a link. Their closed argument delimiters do
+                // not add another recursive node to each subsequent receiver link.
+                let transient = if postfix_groups.get(depth).copied().unwrap_or_default() {
+                    CHAIN_FACTOR
+                } else {
+                    0
+                };
+                let nested = peak.get(depth).copied().unwrap_or_default().saturating_sub(transient);
                 depth = depth.saturating_sub(1);
                 raise(&mut path, depth, nested);
                 raise(&mut peak, depth, nested);

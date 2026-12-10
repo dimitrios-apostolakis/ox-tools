@@ -8,6 +8,62 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $releaseScript = Join-Path $PSScriptRoot 'release-crate.ps1'
+$tokens = $null
+$parseErrors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($releaseScript, [ref]$tokens, [ref]$parseErrors)
+if ($parseErrors.Count -ne 0) { throw ($parseErrors -join "`n") }
+$function = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Update-WorkspaceDependencyVersions'
+}, $true)
+if ($null -eq $function) { throw 'Missing workspace dependency version updater' }
+. ([scriptblock]::Create($function.Extent.Text))
+$dependencies = @'
+[workspace.dependencies]
+sample = { path = "crates/sample", version = "=0.1.0" }
+renamed = { package = "sample", path = "crates/sample", version = "=0.1.0" }
+reordered = { version = "0.1.0", package = "sample", path = "crates/sample" }
+"quoted-alias" = { package = "sample", version = "=0.1.0" }
+'literal-alias' = { version = '0.1.0', package = 'sample' }
+literal-package = { package = 'sample', version = '=0.1.0' }
+quoted-package-key = { "package" = "sample", version = "=0.1.0" }
+literal-package-key = { 'package' = 'sample', version = '0.1.0' }
+quoted-version-key = { package = "sample", "version" = "0.1.0" }
+literal-version-key = { package = 'sample', 'version' = '=0.1.0' }
+other = { package = "elsewhere", version = "=0.1.0" }
+"quoted-other" = { package = 'elsewhere', version = "=0.1.0" }
+quoted-other-key = { "package" = "elsewhere", "version" = "=0.1.0" }
+not-sample = { version = "=0.1.0" }
+'@
+$expectedDependencies = @'
+[workspace.dependencies]
+sample = { path = "crates/sample", version = "=0.2.0" }
+renamed = { package = "sample", path = "crates/sample", version = "=0.2.0" }
+reordered = { version = "0.2.0", package = "sample", path = "crates/sample" }
+"quoted-alias" = { package = "sample", version = "=0.2.0" }
+'literal-alias' = { version = '0.2.0', package = 'sample' }
+literal-package = { package = 'sample', version = '=0.2.0' }
+quoted-package-key = { "package" = "sample", version = "=0.2.0" }
+literal-package-key = { 'package' = 'sample', version = '0.2.0' }
+quoted-version-key = { package = "sample", "version" = "0.2.0" }
+literal-version-key = { package = 'sample', 'version' = '=0.2.0' }
+other = { package = "elsewhere", version = "=0.1.0" }
+"quoted-other" = { package = 'elsewhere', version = "=0.1.0" }
+quoted-other-key = { "package" = "elsewhere", "version" = "=0.1.0" }
+not-sample = { version = "=0.1.0" }
+'@
+$actualDependencies = Update-WorkspaceDependencyVersions -Content $dependencies -CrateName sample -Version 0.2.0
+if ($actualDependencies -cne $expectedDependencies) {
+    throw "Workspace dependency updates changed pins, unrelated entries, or missed aliases: $actualDependencies"
+}
+foreach ($key in @('"sample"', "'sample'")) {
+    $dependency = "$key = { version = `"=0.1.0`" }"
+    $expectedDependency = "$key = { version = `"=0.2.0`" }"
+    if ((Update-WorkspaceDependencyVersions -Content $dependency -CrateName sample -Version 0.2.0) -cne $expectedDependency) {
+        throw "Workspace dependency update missed the quoted crate key $key"
+    }
+}
 $fixture = Join-Path ([System.IO.Path]::GetTempPath()) "ox-release-test-$([guid]::NewGuid())"
 
 function Invoke-FixtureGit {
